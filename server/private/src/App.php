@@ -54,6 +54,11 @@ final class App
             if ($path === '/api/agent/job' && $method === 'POST') {
                 json_out(Api::job(Http::json()));
             }
+            if ($path === '/api/agent/upload/chunk' && $method === 'POST') {
+                @set_time_limit(0);
+                $r = Api::uploadChunkJson(Http::json());
+                json_out($r, !empty($r['ok']) ? 200 : (!empty($r['conflict']) ? 409 : 400));
+            }
             if ($path === '/api/agent/upload' && $method === 'PUT') {
                 @set_time_limit(0);
                 if (isset($_GET['upload_id'], $_GET['offset'], $_GET['expected_bytes'])) {

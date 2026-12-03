@@ -147,6 +147,8 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(self.srv.uploads[0].read_bytes(), data)
         self.assertGreater(len(self.srv.upload_chunk_sizes), 3)
         self.assertLessEqual(max(self.srv.upload_chunk_sizes), UPLOAD_CHUNK_BYTES)
+        self.assertTrue(self.srv.upload_request_content_types)
+        self.assertTrue(all(value.startswith("application/json") for value in self.srv.upload_request_content_types))
 
     def test_keeps_schedule_when_server_is_down(self):
         now = time.time()

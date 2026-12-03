@@ -1,9 +1,10 @@
 """Talks to the web server. The PC only ever makes outbound requests."""
 from __future__ import annotations
 
+import base64
 import logging
-import uuid
 import time
+import uuid
 from typing import Callable, Optional
 
 import requests
@@ -11,7 +12,7 @@ import requests
 log = logging.getLogger("svagent.api")
 
 
-UPLOAD_CHUNK_BYTES = 1024 * 1024
+UPLOAD_CHUNK_BYTES = 256 * 1024
 
 
 class Server:
@@ -76,20 +77,20 @@ class Server:
                 chunk = source.read(min(UPLOAD_CHUNK_BYTES, expected_bytes - offset))
                 if not chunk:
                     raise RuntimeError("Upload failed: the local video changed or ended before its reported size")
-                params = {
+                payload = {
                     "service_id": service_id,
                     "name": name,
                     "expected_bytes": expected_bytes,
                     "offset": offset,
                     "upload_id": upload_id,
+                    "chunk": base64.b64encode(chunk).decode("ascii"),
                 }
                 for attempt in range(1, attempts + 1):
                     accepted = False
                     resync = False
                     try:
-                        r = self.session.put(self.base + "/api/agent/upload", params=params,
-                                             data=chunk, headers={"Content-Type": "application/octet-stream"},
-                                             timeout=(15, 180))
+                        r = self.session.post(self.base + "/api/agent/upload/chunk", json=payload,
+                                              timeout=(15, 180))
                         try:
                             response = r.json()
                         except ValueError as exc:

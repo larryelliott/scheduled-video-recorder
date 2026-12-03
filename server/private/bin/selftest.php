@@ -273,6 +273,22 @@ check('chunked upload rejects gaps and registers only after all bytes arrive',
 if ($chunkedFile !== null) {
     Files::delete((int)$chunkedFile['id']);
 }
+$jsonUploadId = bin2hex(random_bytes(16));
+$jsonChunk1 = Api::uploadChunkJson(['service_id' => $sid, 'name' => 'json-chunked.mp4', 'upload_id' => $jsonUploadId,
+    'offset' => 0, 'expected_bytes' => 6, 'chunk' => base64_encode('abc')]);
+$jsonChunk2 = Api::uploadChunkJson(['service_id' => $sid, 'name' => 'json-chunked.mp4', 'upload_id' => $jsonUploadId,
+    'offset' => 3, 'expected_bytes' => 6, 'chunk' => base64_encode('def')]);
+$jsonChunkBad = Api::uploadChunkJson(['service_id' => $sid, 'name' => 'json-chunked.mp4', 'upload_id' => $jsonUploadId,
+    'offset' => 0, 'expected_bytes' => 6, 'chunk' => '***']);
+$jsonChunkFile = Db::one('SELECT id, path, size FROM files WHERE service_id = ? AND name = ?', [$sid, 'json-chunked.mp4']);
+check('JSON/base64 upload chunks decode, stage, and register a complete video',
+    !empty($jsonChunk1['ok']) && $jsonChunk1['received'] === 3 && !empty($jsonChunk2['complete'])
+    && $jsonChunkFile !== null && (int)$jsonChunkFile['size'] === 6
+    && file_get_contents($jsonChunkFile['path']) === 'abcdef');
+check('JSON/base64 upload rejects malformed chunk data', empty($jsonChunkBad['ok']));
+if ($jsonChunkFile !== null) {
+    Files::delete((int)$jsonChunkFile['id']);
+}
 $staleUpload = Files::dir() . '/incoming-' . str_repeat('a', 64) . '.part';
 file_put_contents($staleUpload, 'partial');
 touch($staleUpload, Clock::now() - 8 * 86400);
