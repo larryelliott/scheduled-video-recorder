@@ -303,10 +303,13 @@ class Agent:
         work = self.cfg.work_dir / str(sid)
         last_sent = [0.0]
 
-        def report(pct: float, msg: str) -> None:
-            if time.time() - last_sent[0] > 5:
+        def report(pct: float, msg: str, phase: str, phase_progress: float,
+                   upload_bytes: int = 0, upload_total: int = 0, force: bool = False) -> None:
+            if force or time.time() - last_sent[0] > 2:
                 last_sent[0] = time.time()
-                self.send_job(sid, "running", msg, pct)
+                self.send_job(sid, "running", msg, pct, phase=phase,
+                              phase_progress=int(max(0, min(100, phase_progress))),
+                              upload_bytes=upload_bytes, upload_total=upload_total)
 
         try:
             cut_start, cut_end = float(job["cut_start_utc"]), float(job["cut_end_utc"])
@@ -318,7 +321,7 @@ class Agent:
                 raise JobError("The raw recording file could not be found on the PC (looked in: "
                                + (", ".join(self.record_dirs()) or "no folder") + "). In OBS, check Settings > Output > Recording Path, "
                                "and remove RECORD_DIR from the agent .env unless it matches that folder.")
-            self.send_job(sid, "running", "waiting for the recording to catch up", 0)
+            report(0, "Waiting for the recording to catch up", "trim", 0, force=True)
             while seg.get("stopped_utc") is None and self.server.now() < cut_end + 15 and not self.stop_event.is_set():
                 time.sleep(3)
             start = max(cut_start, seg["started_utc"])
@@ -327,10 +330,13 @@ class Agent:
             if start - cut_start > 1:
                 log.warning("Recording began %.0fs after the sermon started; clipping", start - cut_start)
             out = self.cfg.output_dir / job["output_name"]
+            report(0, "Trimming and encoding the sermon", "trim", 0, force=True)
             venc = {"encoder": self.cfg.video_encoder, "preset": self.cfg.x264_preset, "crf": self.cfg.x264_crf,
                     "extra": self.cfg.video_encoder_args}
             media.build_video(self.cfg.ffmpeg, self.cfg.ffprobe, path, start_offset, duration, job["intro"], out, work,
-                              lambda f, m: report(5 + f * 70, m), venc, lambda: self.state["recording_sid"] is not None)
+                              lambda f, m: report(5 + f * 70, m, "trim", f * 100), venc,
+                              lambda: self.state["recording_sid"] is not None)
+            report(75, "Trimming and encoding complete", "trim", 100, force=True)
             done_extra = {}
             try:
                 preview = work / "intro-preview.jpg"
@@ -340,9 +346,12 @@ class Agent:
             except Exception as exc:
                 log.warning("Could not capture YouTube intro preview: %s", exc)
             if self.cfg.upload_after_trim:
-                self.send_job(sid, "running", "uploading to the web server", 80)
+                upload_total = out.stat().st_size
+                report(80, "Uploading to the server", "upload", 0, 0, upload_total, force=True)
                 self.server.upload(sid, job["output_name"], str(out),
-                                   lambda sent, total: report(80 + 19 * sent / max(1, total), "uploading"))
+                                   lambda sent, total: report(80 + 19 * sent / max(1, total), "Uploading to the server",
+                                                              "upload", 100 * sent / max(1, total), sent, total))
+                report(99, "Upload verified on the server", "upload", 100, upload_total, upload_total, force=True)
             self.send_job(sid, "done", "", 100, **done_extra)
             self.state["jobs_done"].append(sid)
             self.state.save()

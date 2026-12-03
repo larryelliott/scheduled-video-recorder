@@ -158,7 +158,7 @@ final class Services
         return ['ok' => true];
     }
 
-    /** Agent reports: {service_id, state: running|failed|done, message, progress} */
+    /** Agent reports: {service_id, state, message, progress, phase, phase_progress, upload_bytes, upload_total} */
     public static function onJob(array $b): array
     {
         $s = self::get((int)($b['service_id'] ?? 0));
@@ -174,14 +174,19 @@ final class Services
         if ($state === 'running') {
             $started = $s['job_state'] !== 'running';
             $attempts = (int)$s['job_attempts'] + ($s['job_state'] === 'running' ? 0 : 1);
-            Db::run("UPDATE services SET job_state = 'running', job_msg = ?, job_progress = ?, job_attempts = ?,
+            $phase = in_array($b['phase'] ?? '', ['trim', 'upload'], true) ? (string)$b['phase'] : '';
+            Db::run("UPDATE services SET job_state = 'running', job_msg = ?, job_progress = ?, job_phase = ?,
+                     job_phase_progress = ?, job_upload_bytes = ?, job_upload_total = ?, job_attempts = ?,
                      job_updated_utc = ? WHERE id = ?",
-                [$msg, max(0, min(100, (int)($b['progress'] ?? 0))), $attempts, $now, $id]);
+                [$msg, max(0, min(100, (int)($b['progress'] ?? 0))), $phase,
+                 max(0, min(100, (int)($b['phase_progress'] ?? 0))),
+                 max(0, (int)($b['upload_bytes'] ?? 0)), max(0, (int)($b['upload_total'] ?? 0)),
+                 $attempts, $now, $id]);
             if ($started) {
                 Notify::send('processing_started', 'Video processing started', self::label($s) . ' is being processed.', $path);
             }
         } elseif ($state === 'failed') {
-            Db::run("UPDATE services SET job_state = 'failed', job_msg = ?, job_updated_utc = ? WHERE id = ?", [$msg, $now, $id]);
+            Db::run("UPDATE services SET job_state = 'failed', job_msg = ?, job_phase = '', job_updated_utc = ? WHERE id = ?", [$msg, $now, $id]);
             Notify::send('error', 'Video processing failed', self::label($s) . ': ' . $msg, $path);
         } elseif ($state === 'done') {
             $files = Files::forService($id);
@@ -189,7 +194,8 @@ final class Services
                 return ['ok' => false, 'error' => 'No uploaded file found for this service'];
             }
             $wasDone = $s['job_state'] === 'done' && $s['status'] === 'ready';
-            Db::run("UPDATE services SET job_state = 'done', job_msg = '', job_progress = 100, status = 'ready',
+            Db::run("UPDATE services SET job_state = 'done', job_msg = '', job_progress = 100, job_phase = '',
+                     job_phase_progress = 100, job_upload_bytes = job_upload_total, status = 'ready',
                      ready_utc = ?, output_name = ?, job_updated_utc = ?, updated_utc = ? WHERE id = ?",
                 [$now, $files[0]['name'], $now, $now, $id]);
             if (!$wasDone) {
@@ -333,7 +339,8 @@ final class Services
         }
         $queue = in_array($s['status'], ['recording', 'recorded', 'ready'], true) && $s['job_state'] !== 'running';
         Db::run("UPDATE services SET cut_start_utc = ?, cut_end_utc = ?, cut_source = 'manual', cut_note = 'Set by hand.',
-                 job_state = CASE WHEN ? = 1 THEN 'pending' ELSE job_state END, job_attempts = 0, job_msg = '', updated_utc = ? WHERE id = ?",
+                 job_state = CASE WHEN ? = 1 THEN 'pending' ELSE job_state END, job_attempts = 0, job_msg = '',
+                 job_phase = '', job_phase_progress = 0, job_upload_bytes = 0, job_upload_total = 0, updated_utc = ? WHERE id = ?",
             [$start, $end, $queue ? 1 : 0, Clock::now(), $id]);
         return null;
     }
@@ -349,6 +356,7 @@ final class Services
     public static function retry(int $id): void
     {
         Db::run("UPDATE services SET job_state = 'pending', job_attempts = 0, job_msg = '', job_progress = 0,
+                 job_phase = '', job_phase_progress = 0, job_upload_bytes = 0, job_upload_total = 0,
                  job_updated_utc = ?, updated_utc = ? WHERE id = ? AND cut_start_utc IS NOT NULL", [Clock::now(), Clock::now(), $id]);
     }
 }

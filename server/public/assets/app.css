@@ -15,6 +15,7 @@
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.5 var(--sans); }
 .wrap { max-width: 44rem; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 1rem) 1rem calc(6rem + env(safe-area-inset-bottom, 0px)); }
+.wrap.wide { max-width: none; }
 h1, h2 { font-family: var(--serif); font-weight: 600; line-height: 1.2; margin: 0 0 .4rem; }
 h1 { font-size: 1.7rem; } h2 { font-size: 1.25rem; }
 p { margin: 0 0 .8rem; } a { color: var(--accent); }
@@ -57,6 +58,7 @@ input[type=checkbox] { width: 1.4rem; min-height: 0; height: 1.4rem; accent-colo
 .badge.ok { color: var(--ok); } .badge.warn { color: var(--warn); } .badge.bad { color: var(--bad); } .badge.rec { color: var(--rec); } .badge.muted { color: var(--muted); }
 .flash { padding: .7rem .9rem; border-radius: 10px; border: 1px solid var(--ok); color: var(--ok); transition: opacity .4s; cursor: pointer; } .flash.bad { border-color: var(--bad); color: var(--bad); } .flash.hide { opacity: 0; }
 .bar { height: .6rem; border-radius: 99px; background: var(--line); overflow: hidden; margin: 0 0 .8rem; } .bar > span { display: block; height: 100%; background: var(--accent); transition: width .6s; }
+.progress-label { margin-bottom: .25rem; font-size: .92rem; color: var(--muted); }
 .linkbox { word-break: break-all; font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem; padding: .7rem; border: 1px dashed var(--line); border-radius: 10px; user-select: all; }
 
 .list { list-style: none; margin: 0; padding: 0; }
@@ -66,6 +68,8 @@ input[type=checkbox] { width: 1.4rem; min-height: 0; height: 1.4rem; accent-colo
 .list .actions { margin: 0; } .file { margin: 0 0 .3rem; }
 .events { max-height: 14rem; overflow: auto; margin: .5rem 0 0; padding-left: 1.1rem; font-size: .92rem; } .events .hi { font-weight: 700; color: var(--accent); }
 .tablewrap { overflow-x: auto; } table.prefs { border-collapse: collapse; width: 100%; font-size: .95rem; }
+.database-table .tablewrap { width: 100%; }
+.database-table table { width: 100%; }
 table.prefs th, table.prefs td { padding: .45rem .3rem; text-align: center; border-top: 1px solid var(--line); } table.prefs th[scope=row] { text-align: left; font-weight: 500; }
 
 /* Intro preview: scales with its container (cqw = 1% of the card width, so 1920 px of video = 100cqw). */

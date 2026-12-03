@@ -47,9 +47,10 @@ Response:
 
 ### `POST /api/agent/job`
 ```json
-{"service_id": 12, "state": "running|failed|done", "message": "trimming", "progress": 40}
+{"service_id": 12, "state": "running", "message": "Uploading to the server", "progress": 90,
+ "phase": "upload", "phase_progress": 52, "upload_bytes": 207618048, "upload_total": 398123456}
 ```
-`running` updates progress and sends the processing-started notification once per attempt. A `done` request may include an `intro_image` field containing a small base64 JPEG. `done` requires the upload to have arrived, marks the video ready, and automatically publishes it to YouTube when publishing is configured (test videos are never published). The response can take as long as the configured YouTube publishing timeout.
+`running` updates overall progress plus separate `trim` or `upload` phase progress. During upload, `upload_bytes` and `upload_total` report exact byte counts. It sends the processing-started notification once per attempt. A `done` request may include an `intro_image` field containing a small base64 JPEG. `done` requires the upload to have arrived, marks the video ready, and automatically publishes it to YouTube when publishing is configured (test videos are never published). The response can take as long as the configured YouTube publishing timeout.
 A job stuck in `running` for 10 minutes with the agent no longer reporting it is retried, up to 3 attempts.
 
 ### `PUT /api/agent/upload?service_id=12&name=All-Saints-Day.mp4&expected_bytes=398123456&offset=0&upload_id=...`

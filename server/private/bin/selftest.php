@@ -63,6 +63,10 @@ check('version 3 migration repairs a missing YouTube publication table',
     && $markedV3->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'youtube_publications'")->fetchColumn() !== false);
 check('version 3 migration creates notification image storage',
     $markedV3->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notification_images'")->fetchColumn() !== false);
+$v3Services = array_column($markedV3->query('PRAGMA table_info(services)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+check('version 3 migration adds separate trim and upload progress fields',
+    in_array('job_phase', $v3Services, true) && in_array('job_phase_progress', $v3Services, true)
+    && in_array('job_upload_bytes', $v3Services, true) && in_array('job_upload_total', $v3Services, true));
 
 // ---- light sensor cut detection against real recorded Sundays -----------------------------------------
 $n = EspLog::import(APP_DIR . '/tests/fixtures/esp-sample.log');
@@ -215,14 +219,23 @@ check('a job appears once the light turns off, even while still recording', $hb[
     && $hb['job']['cut_start_utc'] === at('2026-11-01 10:55') && $hb['job']['cut_end_utc'] === at('2026-11-01 11:08'), json_encode($hb['job']));
 check('job carries the intro and file name', $hb['job']['intro']['title'] === 'Test Church Sermons' && $hb['job']['output_name'] === 'x.mp4', json_encode($hb['job']['output_name'] ?? null));
 
-Api::job(['service_id' => $sid, 'state' => 'running', 'progress' => 40, 'message' => 'trimming']);
-Api::job(['service_id' => $sid, 'state' => 'running', 'progress' => 40, 'message' => 'joining']);
+Api::job(['service_id' => $sid, 'state' => 'running', 'progress' => 40, 'message' => 'Encoding sermon',
+    'phase' => 'trim', 'phase_progress' => 50]);
+Api::job(['service_id' => $sid, 'state' => 'running', 'progress' => 40, 'message' => 'joining',
+    'phase' => 'trim', 'phase_progress' => 50]);
 check('processing-started notification fires once per job attempt',
     count($titles('Larry|email|Video processing started')) === 1);
 check('job shows as processing', Services::state(Services::get($sid))[0] === 'processing');
 $live = Pages::serviceLive($sid);
 check('service page live parts are produced', $live !== null && isset($live['head'], $live['video'], $live['cut'], $live['rec']));
-check('live video section shows a progress bar while processing', strpos($live['video'], 'progressbar') !== false && strpos($live['video'], '40%') !== false);
+check('live video section shows separate trimming and upload progress bars',
+    substr_count($live['video'], 'role="progressbar"') === 2 && strpos($live['video'], 'Trimming and encoding: 50%') !== false);
+Api::job(['service_id' => $sid, 'state' => 'running', 'progress' => 90, 'message' => 'Uploading to the server',
+    'phase' => 'upload', 'phase_progress' => 52, 'upload_bytes' => 5242880, 'upload_total' => 10485760]);
+$live = Pages::serviceLive($sid);
+check('service page shows uploaded bytes and upload percentage',
+    strpos($live['video'], 'Uploading to server: 5 MB of 10 MB (52%)') !== false
+    && strpos($live['video'], 'aria-label="Uploading video" aria-valuenow="52"') !== false);
 check('whole service page renders', strpos(Pages::service($sid), 'id="svc-head"') !== false);
 $hb = Api::heartbeat(['state' => 'processing', 'busy_service_id' => $sid]);
 check('a running job is not offered again', $hb['job'] === null);
