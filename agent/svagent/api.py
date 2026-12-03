@@ -88,15 +88,18 @@ class Server:
                     resync = False
                     try:
                         r = self.session.put(self.base + "/api/agent/upload", params=params,
-                                             data=chunk, timeout=(15, 180))
+                                             data=chunk, headers={"Content-Type": "application/octet-stream"},
+                                             timeout=(15, 180))
                         try:
                             response = r.json()
                         except ValueError as exc:
                             body = " ".join(r.text.split())[:200] or "<empty>"
                             content_type = r.headers.get("Content-Type", "unknown")
+                            log.error("Upload endpoint returned non-JSON HTTP %s (Content-Type: %s; body: %s)",
+                                      r.status_code, content_type, body)
                             raise RuntimeError(
                                 f"HTTP {r.status_code} returned a non-JSON upload response "
-                                f"(Content-Type: {content_type}; body: {body})"
+                                f"(Content-Type: {content_type}); response details are in the agent log"
                             ) from exc
                         if r.status_code == 409 and isinstance(response, dict):
                             received = response.get("received")

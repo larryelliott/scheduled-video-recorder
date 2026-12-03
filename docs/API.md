@@ -54,7 +54,7 @@ Response:
 A job stuck in `running` for 10 minutes with the agent no longer reporting it is retried, up to 3 attempts.
 
 ### `PUT /api/agent/upload?service_id=12&name=All-Saints-Day.mp4&expected_bytes=398123456&offset=0&upload_id=...`
-Raw video bytes as the body (no multipart), in chunks no larger than 1 MiB. The agent sends its local file size, current byte offset, and a per-upload random ID. The server accepts identical retries, reports its current offset, and only registers the file after all expected bytes have arrived. The agent verifies the final stored size before reporting the job complete. Existing agents may continue using a single raw PUT until upgraded.
+Raw video bytes as the `application/octet-stream` body (no multipart), in chunks no larger than 1 MiB. The agent sends its local file size, current byte offset, and a per-upload random ID. The server accepts identical retries, reports its current offset, and only registers the file after all expected bytes have arrived. The agent verifies the final stored size before reporting the job complete. Existing agents may continue using a single raw PUT until upgraded.
 Intermediate response: `{"ok": true, "complete": false, "received": 1048576}`
 Final response: `{"ok": true, "complete": true, "size": 398123456, "file_id": 5, "received": 398123456}`
 
