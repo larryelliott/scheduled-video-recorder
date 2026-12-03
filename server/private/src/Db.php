@@ -2,7 +2,7 @@
 /** SQLite access (PDO). Integers are bound as integers so SQL comparisons behave. */
 final class Db
 {
-    public const SCHEMA_VERSION = 4;
+    public const SCHEMA_VERSION = 5;
     private static ?PDO $pdo = null;
 
     public static function open(string $path): PDO
@@ -39,6 +39,7 @@ final class Db
         if ($ver >= self::SCHEMA_VERSION) {
             self::ensureYouTubeSchema($pdo);
             self::ensureNotificationImageSchema($pdo);
+            self::ensureJobProgressSchema($pdo);
             return;
         }
         $pdo->exec((string)file_get_contents(APP_DIR . '/schema.sql'));
@@ -50,7 +51,23 @@ final class Db
         }
         self::ensureYouTubeSchema($pdo);
         self::ensureNotificationImageSchema($pdo);
+        self::ensureJobProgressSchema($pdo);
         $pdo->exec('PRAGMA user_version = ' . self::SCHEMA_VERSION);
+    }
+
+    private static function ensureJobProgressSchema(PDO $pdo): void
+    {
+        $cols = array_column($pdo->query('PRAGMA table_info(services)')->fetchAll(), 'name');
+        foreach ([
+            'job_phase' => "TEXT NOT NULL DEFAULT ''",
+            'job_phase_progress' => 'INTEGER NOT NULL DEFAULT 0',
+            'job_upload_bytes' => 'INTEGER NOT NULL DEFAULT 0',
+            'job_upload_total' => 'INTEGER NOT NULL DEFAULT 0',
+        ] as $name => $definition) {
+            if (!in_array($name, $cols, true)) {
+                $pdo->exec("ALTER TABLE services ADD COLUMN $name $definition");
+            }
+        }
     }
 
     private static function ensureYouTubeSchema(PDO $pdo): void

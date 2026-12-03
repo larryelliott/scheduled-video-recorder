@@ -57,6 +57,10 @@ CREATE TABLE IF NOT EXISTS services (
   job_state             TEXT NOT NULL DEFAULT '',   -- ''|pending|running|done|failed
   job_msg               TEXT NOT NULL DEFAULT '',
   job_progress          INTEGER NOT NULL DEFAULT 0,
+  job_phase             TEXT NOT NULL DEFAULT '',
+  job_phase_progress    INTEGER NOT NULL DEFAULT 0,
+  job_upload_bytes      INTEGER NOT NULL DEFAULT 0,
+  job_upload_total      INTEGER NOT NULL DEFAULT 0,
   job_attempts          INTEGER NOT NULL DEFAULT 0,
   job_updated_utc       INTEGER,
   output_name           TEXT,

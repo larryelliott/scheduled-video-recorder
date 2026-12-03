@@ -7,7 +7,7 @@ final class View
         return '<input type="hidden" name="_csrf" value="' . h(Auth::csrf()) . '">';
     }
 
-    public static function layout(string $title, string $body, string $active = ''): string
+    public static function layout(string $title, string $body, string $active = '', bool $wide = false): string
     {
         $user = Auth::user();
         $tabs = ['dash' => ['/', 'Today'], 'services' => ['/services', 'Services'], 'files' => ['/files', 'Files'], 'settings' => ['/settings', 'Settings']];
@@ -27,7 +27,7 @@ final class View
             . '<meta name="apple-mobile-web-app-title" content="Sermon Video">'
             . '<title>' . h($title) . '</title>'
             . '<link rel="stylesheet" href="' . $b . '/assets/app.css?v=1"></head><body>'
-            . '<main class="wrap">' . $body . '</main>' . $nav
+            . '<main class="wrap' . ($wide ? ' wide' : '') . '">' . $body . '</main>' . $nav
             . '<script src="' . $b . '/assets/app.js?v=1" defer></script></body></html>';
     }
 

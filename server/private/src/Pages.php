@@ -171,10 +171,13 @@ final class Pages
                 . '<span class="muted">' . h(fmt_local((int)$s['start_utc'])) . '</span></span>' . View::badge(Services::state($s)) . '</a></li>';
         };
         $up = array_map($row, Services::upcoming(8));
-        $past = array_map($row, Services::past(20));
+        $past = Services::past(20);
+        $recent = $past !== [] ? $row(array_shift($past)) : '';
+        $past = array_map($row, $past);
         $body = '<h1>Services</h1>' . (Schedule::sheetUrl() !== null ? '<div class="actions">' . self::sheetLink() . '</div>' : '')
+            . ($recent !== '' ? '<section class="card"><h2>Most recent</h2><ul class="list">' . $recent . '</ul></section>' : '')
             . '<section class="card"><h2>Upcoming</h2><ul class="list">' . ($up ? implode('', $up) : '<li class="muted">Nothing scheduled.</li>') . '</ul></section>'
-            . '<section class="card"><h2>Past</h2><ul class="list">' . ($past ? implode('', $past) : '<li class="muted">Nothing yet.</li>') . '</ul></section>';
+            . ($past ? '<section class="card"><h2>Past</h2><ul class="list">' . implode('', $past) . '</ul></section>' : '');
         return View::layout('Services', $body, 'services');
     }
 
@@ -251,8 +254,30 @@ final class Pages
         $progress = '';
         if ($s['job_state'] === 'running') {
             $pct = max(0, min(100, (int)$s['job_progress']));
-            $progress = '<p>Making the video: ' . $pct . '%' . ($s['job_msg'] !== '' ? ', ' . h($s['job_msg']) : '') . '</p>'
-                . '<div class="bar" role="progressbar" aria-valuenow="' . $pct . '" aria-valuemin="0" aria-valuemax="100"><span style="width:' . $pct . '%"></span></div>';
+            $phase = (string)($s['job_phase'] ?? '');
+            $phasePct = max(0, min(100, (int)($s['job_phase_progress'] ?? 0)));
+            $uploadBytes = max(0, (int)($s['job_upload_bytes'] ?? 0));
+            $uploadTotal = max(0, (int)($s['job_upload_total'] ?? 0));
+            if ($phase === '') {
+                if ($pct >= 80) {
+                    $phase = 'upload';
+                    $phasePct = max(0, min(100, (int)round(($pct - 80) / 19 * 100)));
+                } else {
+                    $phase = 'trim';
+                    $phasePct = max(0, min(100, (int)round($pct / 75 * 100)));
+                }
+            }
+            $trimLabel = $phase === 'upload' ? 'Trimming complete' : 'Trimming and encoding: ' . $phasePct . '%';
+            $trimPct = $phase === 'upload' ? 100 : $phasePct;
+            $uploadLabel = $phase === 'upload'
+                ? 'Uploading to server: ' . fmt_bytes($uploadBytes) . ' of ' . fmt_bytes($uploadTotal) . ' (' . $phasePct . '%)'
+                : 'Upload starts after trimming is complete';
+            $uploadPct = $phase === 'upload' ? $phasePct : 0;
+            $progress = '<p>' . h((string)($s['job_msg'] ?: 'Processing video')) . '</p>'
+                . '<p class="progress-label">' . h($trimLabel) . '</p>'
+                . '<div class="bar" role="progressbar" aria-label="Trimming and encoding" aria-valuenow="' . $trimPct . '" aria-valuemin="0" aria-valuemax="100"><span style="width:' . $trimPct . '%"></span></div>'
+                . '<p class="progress-label">' . h($uploadLabel) . '</p>'
+                . '<div class="bar" role="progressbar" aria-label="Uploading video" aria-valuenow="' . $uploadPct . '" aria-valuemin="0" aria-valuemax="100"><span style="width:' . $uploadPct . '%"></span></div>';
         } elseif ($s['job_state'] === 'pending') {
             $progress = '<p class="muted">Waiting for the Windows PC to pick this up.</p>';
         }
@@ -407,7 +432,7 @@ final class Pages
         $rows = DatabaseAdmin::rows($table);
         $body = '<p><a href="' . $b . '/settings/database">Database tables</a></p><h1>' . h($table) . '</h1>'
             . '<p class="actions"><a class="btn" href="' . $b . '/settings/database/' . h($table) . '/new">Add row</a></p>'
-            . '<section class="card"><p class="muted">Showing up to 100 rows. Values are escaped for display.</p><div class="tablewrap"><table><thead><tr>';
+            . '<section class="card database-table"><p class="muted">Showing up to 100 rows. Values are escaped for display.</p><div class="tablewrap"><table><thead><tr>';
         foreach ($columns as $col) {
             $body .= '<th>' . h((string)$col['name']) . '</th>';
         }
@@ -431,7 +456,7 @@ final class Pages
             $body .= '<tr><td colspan="' . (count($columns) + 1) . '" class="muted">No rows.</td></tr>';
         }
         $body .= '</tbody></table></div></section>';
-        return View::layout('Database: ' . $table, $body, 'settings');
+        return View::layout('Database: ' . $table, $body, 'settings', true);
     }
 
     public static function databaseForm(string $table, ?array $key): string

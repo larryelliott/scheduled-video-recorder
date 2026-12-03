@@ -93,6 +93,12 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len(self.srv.uploads), 1)
         self.assertEqual(self.srv.uploads[0].stat().st_size, self.srv.upload_expected_bytes[0])
         self.assertLessEqual(max(self.srv.upload_chunk_sizes), UPLOAD_CHUNK_BYTES)
+        trim_events = [e for e in self.srv.job_events if e.get("phase") == "trim"]
+        upload_events = [e for e in self.srv.job_events if e.get("phase") == "upload"]
+        self.assertTrue(trim_events, "agent should report trimming progress")
+        self.assertTrue(upload_events, "agent should report upload progress")
+        self.assertEqual(upload_events[-1]["upload_bytes"], upload_events[-1]["upload_total"])
+        self.assertEqual(upload_events[-1]["phase_progress"], 100)
         d = duration(self.srv.uploads[0])
         self.assertAlmostEqual(d, 17.0, delta=1.5, msg=f"uploaded video is {d:.1f}s")
         self.assertTrue((self.cfg.output_dir / "2026-11-01-Test.mp4").is_file())
