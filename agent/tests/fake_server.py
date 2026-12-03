@@ -71,6 +71,9 @@ class FakeServer:
             def do_PUT(self):
                 if not self._auth():
                     return
+                if self.headers.get("Content-Type") != "application/octet-stream":
+                    self._send(415, {"ok": False, "error": "Expected application/octet-stream"})
+                    return
                 q = parse_qs(urlparse(self.path).query)
                 n = int(self.headers.get("Content-Length", 0))
                 upload_id = q.get("upload_id", [None])[0]

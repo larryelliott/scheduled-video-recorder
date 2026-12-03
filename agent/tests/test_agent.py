@@ -129,7 +129,7 @@ class EndToEnd(unittest.TestCase):
 
         with self.assertRaisesRegex(
                 RuntimeError,
-                r"HTTP 502 returned a non-JSON upload response \(Content-Type: text/html; body: <html>upstream unavailable</html>\)"):
+                r"HTTP 502 returned a non-JSON upload response \(Content-Type: text/html\); response details are in the agent log"):
             server.upload(1, source.name, str(source), attempts=1)
 
     def test_large_upload_uses_bounded_chunks_and_retries_lost_chunk_ack(self):
