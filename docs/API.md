@@ -53,10 +53,17 @@ Response:
 `running` updates overall progress plus separate `trim` or `upload` phase progress. During upload, `upload_bytes` and `upload_total` report exact byte counts. It sends the processing-started notification once per attempt. A `done` request may include an `intro_image` field containing a small base64 JPEG. `done` requires the upload to have arrived, marks the video ready, and automatically publishes it to YouTube when publishing is configured (test videos are never published). The response can take as long as the configured YouTube publishing timeout.
 A job stuck in `running` for 10 minutes with the agent no longer reporting it is retried, up to 3 attempts.
 
-### `PUT /api/agent/upload?service_id=12&name=All-Saints-Day.mp4&expected_bytes=398123456&offset=0&upload_id=...`
-Raw video bytes as the `application/octet-stream` body (no multipart), in chunks no larger than 1 MiB. The agent sends its local file size, current byte offset, and a per-upload random ID. The server accepts identical retries, reports its current offset, and only registers the file after all expected bytes have arrived. The agent verifies the final stored size before reporting the job complete. Existing agents may continue using a single raw PUT until upgraded.
-Intermediate response: `{"ok": true, "complete": false, "received": 1048576}`
+### `POST /api/agent/upload/chunk`
+JSON request with the video bytes encoded as base64, reducing the risk that shared-hosting WAFs misparse binary bodies as request parameters:
+```json
+{"service_id": 12, "name": "All-Saints-Day.mp4", "expected_bytes": 398123456, "offset": 0,
+ "upload_id": "32-hex-characters", "chunk": "base64-encoded bytes"}
+```
+Decoded chunks are no larger than 256 KiB. The agent sends its local file size, current byte offset, and a per-upload random ID. The server accepts identical retries, reports its current offset, and only registers the file after all expected bytes have arrived. The agent verifies the final stored size before reporting the job complete.
+Intermediate response: `{"ok": true, "complete": false, "received": 262144}`
 Final response: `{"ok": true, "complete": true, "size": 398123456, "file_id": 5, "received": 398123456}`
+
+The older raw `PUT /api/agent/upload` endpoint remains available for agents that have not yet upgraded.
 
 ## Notification images
 

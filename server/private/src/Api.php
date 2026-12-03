@@ -3,6 +3,7 @@
 final class Api
 {
     public const UPLOAD_CHUNK_BYTES = 1024 * 1024;
+    public const JSON_UPLOAD_CHUNK_BYTES = 256 * 1024;
 
     /** Token comes in the X-Api-Token header (Authorization: Bearer also accepted). */
     public static function tokenOk(string $envKey): bool
@@ -199,5 +200,27 @@ final class Api
             flock($lock, LOCK_UN);
             fclose($lock);
         }
+    }
+
+    /** Decodes a WAF-friendly JSON/base64 chunk before passing it to the shared staging path. */
+    public static function uploadChunkJson(array $b): array
+    {
+        $serviceId = $b['service_id'] ?? null;
+        $name = $b['name'] ?? null;
+        $uploadId = $b['upload_id'] ?? null;
+        $offset = $b['offset'] ?? null;
+        $expectedLength = $b['expected_bytes'] ?? null;
+        $encoded = $b['chunk'] ?? null;
+        if (!is_int($serviceId) || !is_string($name) || !is_string($uploadId)
+            || !is_int($offset) || !is_int($expectedLength) || !is_string($encoded)
+            || strlen($encoded) > 4 * (int)ceil(self::JSON_UPLOAD_CHUNK_BYTES / 3)) {
+            return ['ok' => false, 'error' => 'Invalid JSON upload chunk.'];
+        }
+        $chunk = base64_decode($encoded, true);
+        if (!is_string($chunk) || strlen($chunk) > self::JSON_UPLOAD_CHUNK_BYTES
+            || !hash_equals($encoded, base64_encode($chunk))) {
+            return ['ok' => false, 'error' => 'Invalid base64 upload chunk.'];
+        }
+        return self::uploadChunk($serviceId, $name, $uploadId, $offset, $expectedLength, $chunk, strlen($chunk));
     }
 }

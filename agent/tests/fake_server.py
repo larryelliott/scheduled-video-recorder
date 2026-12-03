@@ -1,6 +1,7 @@
 """A tiny stand-in for the PHP server, implementing the agent API in docs/API.md (used by the tests)."""
 from __future__ import annotations
 
+import base64
 import json
 import threading
 import time
@@ -24,6 +25,7 @@ class FakeServer:
         self.drop_chunk_response_offset: int | None = None
         self.upload_response_override: tuple[int, str, str] | None = None
         self.upload_sessions: dict[str, Path] = {}
+        self.upload_request_content_types: list[str] = []
         self.heartbeats = 0
         self.last_files: list = []
         fs = self
@@ -46,13 +48,80 @@ class FakeServer:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _store_chunk(self, upload_id: str, name: str, expected: int, offset: int, chunk: bytes) -> None:
+                fs.upload_expected_bytes.append(expected)
+                fs.upload_chunk_sizes.append(len(chunk))
+                stage = fs.upload_sessions.get(upload_id)
+                if stage is None:
+                    stage = fs.upload_dir / f".{upload_id}.part"
+                    fs.upload_sessions[upload_id] = stage
+                current = stage.stat().st_size if stage.exists() else 0
+                if offset == 0:
+                    stage.write_bytes(b"")
+                    current = 0
+                if offset > current:
+                    self._send(409, {"ok": False, "received": current})
+                    return
+                overlap = min(current - offset, len(chunk))
+                if overlap:
+                    with open(stage, "rb") as f:
+                        f.seek(offset)
+                        existing = f.read(overlap)
+                    if existing != chunk[:overlap]:
+                        self._send(409, {"ok": False, "received": 0, "restart": True})
+                        return
+                if overlap < len(chunk):
+                    with open(stage, "ab") as f:
+                        f.write(chunk[overlap:])
+                received = stage.stat().st_size
+                if fs.upload_response_override is not None:
+                    code, content_type, response_body = fs.upload_response_override
+                    fs.upload_response_override = None
+                    body = response_body.encode()
+                    self.send_response(code)
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                elif received == expected:
+                    dest = fs.upload_dir / name
+                    stage.replace(dest)
+                    fs.uploads.append(dest)
+                    stored_size = expected if fs.upload_size_override is None else fs.upload_size_override
+                    self._send(200, {"ok": True, "complete": True, "size": stored_size, "received": received})
+                elif fs.drop_chunk_response_offset == offset:
+                    fs.drop_chunk_response_offset = None
+                    self.close_connection = True
+                else:
+                    self._send(200, {"ok": True, "complete": False, "received": received})
+
             def do_POST(self):
                 if not self._auth():
                     return
                 n = int(self.headers.get("Content-Length", 0))
                 body = json.loads(self.rfile.read(n) or b"{}")
                 path = urlparse(self.path).path
-                if path == "/api/agent/heartbeat":
+                if path == "/api/agent/upload/chunk":
+                    content_type = self.headers.get("Content-Type", "")
+                    fs.upload_request_content_types.append(content_type)
+                    if not content_type.startswith("application/json"):
+                        self._send(415, {"ok": False, "error": "expected JSON"})
+                        return
+                    encoded = body.get("chunk")
+                    if not isinstance(encoded, str):
+                        self._send(400, {"ok": False, "error": "missing chunk"})
+                        return
+                    try:
+                        chunk = base64.b64decode(encoded, validate=True)
+                    except (ValueError, TypeError):
+                        self._send(400, {"ok": False, "error": "invalid base64"})
+                        return
+                    if base64.b64encode(chunk).decode("ascii") != encoded or len(chunk) > 256 * 1024:
+                        self._send(400, {"ok": False, "error": "invalid chunk encoding or size"})
+                        return
+                    self._store_chunk(body["upload_id"], body["name"], int(body["expected_bytes"]),
+                                      int(body["offset"]), chunk)
+                elif path == "/api/agent/heartbeat":
                     fs.heartbeats += 1
                     fs.last_files = body.get("files", [])
                     self._send(200, {"ok": True, "server_time": time.time(), "retention_days": 14, "pinned": [],
@@ -80,57 +149,11 @@ class FakeServer:
                 if upload_id:
                     expected = int(q["expected_bytes"][0])
                     offset = int(q["offset"][0])
-                    fs.upload_expected_bytes.append(expected)
-                    fs.upload_chunk_sizes.append(n)
                     chunk = self.rfile.read(n)
                     if len(chunk) != n:
                         self._send(400, {"ok": False, "error": "incomplete chunk"})
                         return
-                    stage = fs.upload_sessions.get(upload_id)
-                    if stage is None:
-                        stage = fs.upload_dir / f".{upload_id}.part"
-                        fs.upload_sessions[upload_id] = stage
-                    current = stage.stat().st_size if stage.exists() else 0
-                    if offset == 0:
-                        stage.write_bytes(b"")
-                        current = 0
-                    if offset > current:
-                        self._send(409, {"ok": False, "received": current})
-                        return
-                    overlap = min(current - offset, len(chunk))
-                    if overlap:
-                        with open(stage, "rb") as f:
-                            f.seek(offset)
-                            existing = f.read(overlap)
-                        if existing != chunk[:overlap]:
-                            self._send(409, {"ok": False, "received": 0, "restart": True})
-                            return
-                    if overlap < len(chunk):
-                        with open(stage, "ab") as f:
-                            f.write(chunk[overlap:])
-                    received = stage.stat().st_size
-                    if fs.upload_response_override is not None:
-                        code, content_type, response_body = fs.upload_response_override
-                        fs.upload_response_override = None
-                        body = response_body.encode()
-                        self.send_response(code)
-                        self.send_header("Content-Type", content_type)
-                        self.send_header("Content-Length", str(len(body)))
-                        self.end_headers()
-                        self.wfile.write(body)
-                        return
-                    if received == expected:
-                        dest = fs.upload_dir / q["name"][0]
-                        stage.replace(dest)
-                        fs.uploads.append(dest)
-                        stored_size = expected if fs.upload_size_override is None else fs.upload_size_override
-                        self._send(200, {"ok": True, "complete": True, "size": stored_size, "received": received})
-                    else:
-                        if fs.drop_chunk_response_offset == offset:
-                            fs.drop_chunk_response_offset = None
-                            self.close_connection = True
-                            return
-                        self._send(200, {"ok": True, "complete": False, "received": received})
+                    self._store_chunk(upload_id, q["name"][0], expected, offset, chunk)
                     return
 
                 fs.upload_expected_bytes.append(int(q.get("expected_bytes", [n])[0]))
