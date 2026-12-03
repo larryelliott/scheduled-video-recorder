@@ -241,6 +241,30 @@ file_put_contents($badExpected, 'abc');
 $up3 = Api::finishUpload($sid, 'bad-expected.mp4', $badExpected, -1, 999);
 check('truncated upload is rejected against the agent file size even without Content-Length',
     empty($up3['ok']) && !is_file($badExpected));
+$uploadId = bin2hex(random_bytes(16));
+$chunk1 = Api::uploadChunk($sid, 'chunked.mp4', $uploadId, 0, 6, 'ab', 2);
+$chunk2 = Api::uploadChunk($sid, 'chunked.mp4', $uploadId, 2, 6, 'cd', 2);
+$chunk2Retry = Api::uploadChunk($sid, 'chunked.mp4', $uploadId, 2, 6, 'cd', 2);
+$chunkGap = Api::uploadChunk($sid, 'chunked.mp4', $uploadId, 5, 6, 'f', 1);
+$chunkFinal = Api::uploadChunk($sid, 'chunked.mp4', $uploadId, 4, 6, 'ef', 2);
+$chunkedFile = Db::one('SELECT id, path, size FROM files WHERE service_id = ? AND name = ?', [$sid, 'chunked.mp4']);
+check('chunked upload accepts ordered chunks and idempotent retries',
+    !empty($chunk1['ok']) && $chunk1['received'] === 2
+    && !empty($chunk2['ok']) && $chunk2['received'] === 4
+    && !empty($chunk2Retry['ok']) && $chunk2Retry['received'] === 4);
+check('chunked upload rejects gaps and registers only after all bytes arrive',
+    empty($chunkGap['ok']) && !empty($chunkGap['conflict']) && $chunkGap['received'] === 4
+    && !empty($chunkFinal['ok']) && !empty($chunkFinal['complete'])
+    && $chunkedFile !== null && (int)$chunkedFile['size'] === 6
+    && file_get_contents($chunkedFile['path']) === 'abcdef');
+if ($chunkedFile !== null) {
+    Files::delete((int)$chunkedFile['id']);
+}
+$staleUpload = Files::dir() . '/incoming-' . str_repeat('a', 64) . '.part';
+file_put_contents($staleUpload, 'partial');
+touch($staleUpload, Clock::now() - 8 * 86400);
+Files::cleanup();
+check('stale interrupted chunk uploads are cleaned up', !is_file($staleUpload));
 Env::set('GOOGLE_APPS_SCRIPT_URL', 'https://script.google.com/macros/s/test/exec');
 Env::set('YOUTUBE_PLAYLIST_ID', 'playlist-test');
 $automaticPublishRequests = 0;

@@ -56,6 +56,25 @@ final class App
             }
             if ($path === '/api/agent/upload' && $method === 'PUT') {
                 @set_time_limit(0);
+                if (isset($_GET['upload_id'], $_GET['offset'], $_GET['expected_bytes'])) {
+                    $offset = filter_var($_GET['offset'], FILTER_VALIDATE_INT);
+                    $expected = filter_var($_GET['expected_bytes'], FILTER_VALIDATE_INT);
+                    if ($offset === false || $expected === false) {
+                        json_out(['ok' => false, 'error' => 'Invalid upload offset or expected size.'], 400);
+                    }
+                    $in = fopen('php://input', 'rb');
+                    $chunk = stream_get_contents($in, Api::UPLOAD_CHUNK_BYTES + 1);
+                    fclose($in);
+                    if ($chunk === false || strlen($chunk) > Api::UPLOAD_CHUNK_BYTES) {
+                        json_out(['ok' => false, 'error' => 'Upload chunk exceeds the 1 MiB limit.'], 413);
+                    }
+                    $declared = isset($_SERVER['CONTENT_LENGTH']) ? (int)$_SERVER['CONTENT_LENGTH'] : -1;
+                    $r = Api::uploadChunk((int)($_GET['service_id'] ?? 0), (string)($_GET['name'] ?? ''),
+                        (string)$_GET['upload_id'], (int)$offset, (int)$expected, $chunk, $declared);
+                    json_out($r, !empty($r['ok']) ? 200 : (!empty($r['conflict']) ? 409 : 400));
+                }
+
+                // Retain support for existing agents until they are upgraded to chunked uploads.
                 $tmp = Files::dir() . '/incoming-' . bin2hex(random_bytes(6)) . '.part';
                 $in = fopen('php://input', 'rb');
                 $out = fopen($tmp, 'wb');
