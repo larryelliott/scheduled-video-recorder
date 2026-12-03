@@ -22,6 +22,7 @@ class FakeServer:
         self.upload_chunk_sizes: list[int] = []
         self.upload_size_override: int | None = None
         self.drop_chunk_response_offset: int | None = None
+        self.upload_response_override: tuple[int, str, str] | None = None
         self.upload_sessions: dict[str, Path] = {}
         self.heartbeats = 0
         self.last_files: list = []
@@ -105,6 +106,16 @@ class FakeServer:
                         with open(stage, "ab") as f:
                             f.write(chunk[overlap:])
                     received = stage.stat().st_size
+                    if fs.upload_response_override is not None:
+                        code, content_type, response_body = fs.upload_response_override
+                        fs.upload_response_override = None
+                        body = response_body.encode()
+                        self.send_response(code)
+                        self.send_header("Content-Type", content_type)
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                     if received == expected:
                         dest = fs.upload_dir / q["name"][0]
                         stage.replace(dest)

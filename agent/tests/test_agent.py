@@ -121,6 +121,17 @@ class EndToEnd(unittest.TestCase):
             server.upload(1, source.name, str(source), attempts=1)
         self.assertEqual(self.srv.upload_expected_bytes, [source.stat().st_size])
 
+    def test_upload_reports_http_details_for_non_json_server_response(self):
+        source = self.tmp / "video.mp4"
+        source.write_bytes(b"video bytes")
+        self.srv.upload_response_override = (502, "text/html", "<html>upstream unavailable</html>")
+        server = Server(self.srv.url, self.srv.token)
+
+        with self.assertRaisesRegex(
+                RuntimeError,
+                r"HTTP 502 returned a non-JSON upload response \(Content-Type: text/html; body: <html>upstream unavailable</html>\)"):
+            server.upload(1, source.name, str(source), attempts=1)
+
     def test_large_upload_uses_bounded_chunks_and_retries_lost_chunk_ack(self):
         source = self.tmp / "large.mp4"
         data = bytes(range(256)) * (UPLOAD_CHUNK_BYTES * 3 // 256 + 1)

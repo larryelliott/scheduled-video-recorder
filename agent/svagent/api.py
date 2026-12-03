@@ -89,7 +89,15 @@ class Server:
                     try:
                         r = self.session.put(self.base + "/api/agent/upload", params=params,
                                              data=chunk, timeout=(15, 180))
-                        response = r.json()
+                        try:
+                            response = r.json()
+                        except ValueError as exc:
+                            body = " ".join(r.text.split())[:200] or "<empty>"
+                            content_type = r.headers.get("Content-Type", "unknown")
+                            raise RuntimeError(
+                                f"HTTP {r.status_code} returned a non-JSON upload response "
+                                f"(Content-Type: {content_type}; body: {body})"
+                            ) from exc
                         if r.status_code == 409 and isinstance(response, dict):
                             received = response.get("received")
                             if not isinstance(received, int) or not 0 <= received <= expected_bytes:
