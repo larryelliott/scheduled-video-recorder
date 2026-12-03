@@ -53,17 +53,17 @@ Response:
 `running` updates overall progress plus separate `trim` or `upload` phase progress. During upload, `upload_bytes` and `upload_total` report exact byte counts. It sends the processing-started notification once per attempt. A `done` request may include an `intro_image` field containing a small base64 JPEG. `done` requires the upload to have arrived, marks the video ready, and automatically publishes it to YouTube when publishing is configured (test videos are never published). The response can take as long as the configured YouTube publishing timeout.
 A job stuck in `running` for 10 minutes with the agent no longer reporting it is retried, up to 3 attempts.
 
-### `POST /api/agent/upload/chunk`
-JSON request with the video bytes encoded as base64, reducing the risk that shared-hosting WAFs misparse binary bodies as request parameters:
+### `POST /api/agent/upload/prepare`
+Authenticated JSON metadata only:
 ```json
-{"service_id": 12, "name": "All-Saints-Day.mp4", "expected_bytes": 398123456, "offset": 0,
- "upload_id": "32-hex-characters", "chunk": "base64-encoded bytes"}
+{"service_id": 12, "name": "All-Saints-Day.mp4", "expected_bytes": 398123456, "upload_id": "32-hex-characters"}
 ```
-Decoded chunks are no larger than 256 KiB. The agent sends its local file size, current byte offset, and a per-upload random ID. The server accepts identical retries, reports its current offset, and only registers the file after all expected bytes have arrived. The agent verifies the final stored size before reporting the job complete.
-Intermediate response: `{"ok": true, "complete": false, "received": 262144}`
-Final response: `{"ok": true, "complete": true, "size": 398123456, "file_id": 5, "received": 398123456}`
+The response contains a server-generated `remote_name`. The agent transfers the video bytes directly to that basename over SFTP using a restricted account whose home is the configured staging directory. No video bytes pass through the HTTP application or its WAF.
 
-The older raw `PUT /api/agent/upload` endpoint remains available for agents that have not yet upgraded.
+### `POST /api/agent/upload/complete`
+After SFTP finishes, the agent sends the same metadata to this endpoint. The server derives the staging path itself, rejects symlinks or incomplete files, checks the exact expected byte count, then registers the video. The agent verifies the returned size before reporting the job complete.
+
+Set `AGENT_UPLOAD_DIR` in the server `.env` to an existing directory outside the web root, writable by both PHP and the restricted SFTP account. The SFTP account must be limited to this directory. The old chunked/raw HTTP routes remain for older agents, but new agents use only SFTP for video bytes.
 
 ## Notification images
 

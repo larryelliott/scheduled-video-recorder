@@ -15,6 +15,8 @@ date_default_timezone_set('America/Detroit');
 Env::set('BASE_URL', 'https://example.test/vm');
 Env::set('BASE_PATH', '/vm');
 Env::set('VIDEO_DIR', sys_get_temp_dir() . '/vm-selftest-' . bin2hex(random_bytes(4)));
+Env::set('AGENT_UPLOAD_DIR', Env::get('VIDEO_DIR') . '/agent-upload');
+mkdir(Env::get('AGENT_UPLOAD_DIR'), 0700, true);
 Env::set('SHEET_ID', 'testsheet');
 Env::set('INTRO_TITLE', 'Test Church Sermons');
 // The self-test must not depend on your real .env, so every setting it relies on is pinned here.
@@ -288,6 +290,22 @@ check('JSON/base64 upload chunks decode, stage, and register a complete video',
 check('JSON/base64 upload rejects malformed chunk data', empty($jsonChunkBad['ok']));
 if ($jsonChunkFile !== null) {
     Files::delete((int)$jsonChunkFile['id']);
+}
+$sftpUploadId = bin2hex(random_bytes(16));
+$sftpMetadata = ['service_id' => $sid, 'name' => 'sftp-upload.mp4', 'upload_id' => $sftpUploadId, 'expected_bytes' => 6];
+$sftpPrepared = Api::prepareSftpUpload($sftpMetadata);
+$sftpStage = Env::get('AGENT_UPLOAD_DIR') . '/' . ($sftpPrepared['remote_name'] ?? 'missing.part');
+file_put_contents($sftpStage, 'abcdef');
+$sftpCompleted = Api::completeSftpUpload($sftpMetadata);
+$sftpFile = Db::one('SELECT id, path, size FROM files WHERE service_id = ? AND name = ?', [$sid, 'sftp-upload.mp4']);
+$sftpInvalid = Api::prepareSftpUpload(array_replace($sftpMetadata, ['upload_id' => '../invalid']));
+check('SFTP upload staging is prepared and registered after size verification',
+    !empty($sftpPrepared['ok']) && !empty($sftpCompleted['complete'])
+    && $sftpFile !== null && (int)$sftpFile['size'] === 6
+    && file_get_contents($sftpFile['path']) === 'abcdef');
+check('SFTP upload preparation rejects invalid IDs', empty($sftpInvalid['ok']));
+if ($sftpFile !== null) {
+    Files::delete((int)$sftpFile['id']);
 }
 $staleUpload = Files::dir() . '/incoming-' . str_repeat('a', 64) . '.part';
 file_put_contents($staleUpload, 'partial');

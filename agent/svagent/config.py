@@ -42,6 +42,12 @@ class Config:
     ffprobe: str
     heartbeat_seconds: float
     upload_after_trim: bool
+    upload_sftp_host: str
+    upload_sftp_port: int
+    upload_sftp_username: str
+    upload_sftp_key_file: str
+    upload_sftp_key_passphrase: str
+    upload_sftp_known_hosts: str
     video_encoder: str
     x264_preset: str
     x264_crf: str
@@ -75,6 +81,12 @@ class Config:
             ffprobe=get("FFPROBE", "ffprobe"),
             heartbeat_seconds=float(get("HEARTBEAT_SECONDS", "20")),
             upload_after_trim=get("UPLOAD_TO_SERVER", "1") not in ("0", "false", "no"),
+            upload_sftp_host=get("UPLOAD_SFTP_HOST"),
+            upload_sftp_port=int(get("UPLOAD_SFTP_PORT", "22")),
+            upload_sftp_username=get("UPLOAD_SFTP_USERNAME"),
+            upload_sftp_key_file=get("UPLOAD_SFTP_KEY_FILE"),
+            upload_sftp_key_passphrase=get("UPLOAD_SFTP_KEY_PASSPHRASE"),
+            upload_sftp_known_hosts=get("UPLOAD_SFTP_KNOWN_HOSTS"),
             video_encoder=get("VIDEO_ENCODER", "libx264"),
             x264_preset=get("X264_PRESET", "veryfast"),
             x264_crf=get("X264_CRF", "23"),
