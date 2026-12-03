@@ -138,6 +138,12 @@ final class Files
         $removed = [];
         $now = Clock::now();
         NotificationImages::cleanup();
+        foreach (glob(self::dir() . '/incoming-*.part') ?: [] as $partial) {
+            $modified = @filemtime($partial);
+            if ($modified !== false && $modified < $now - 7 * 86400) {
+                @unlink($partial);
+            }
+        }
         foreach (Db::all('SELECT * FROM files') as $f) {
             if (self::expiresAt((int)$f['created_utc']) > $now || self::isPinned($f['name'])) {
                 continue;

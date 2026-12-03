@@ -2,6 +2,8 @@
 /** Machine-to-machine endpoints (ESP8266 light sensor and the Windows agent). */
 final class Api
 {
+    public const UPLOAD_CHUNK_BYTES = 1024 * 1024;
+
     /** Token comes in the X-Api-Token header (Authorization: Bearer also accepted). */
     public static function tokenOk(string $envKey): bool
     {
@@ -101,5 +103,101 @@ final class Api
             return ['ok' => false, 'error' => 'Unknown service'];
         }
         return Files::register($serviceId, $name, $tmpPath);
+    }
+
+    /** Stores one bounded chunk and registers the video only when the full expected length arrives. */
+    public static function uploadChunk(
+        int $serviceId,
+        string $name,
+        string $uploadId,
+        int $offset,
+        int $expectedLength,
+        string $chunk,
+        int $declaredLength
+    ): array {
+        $chunkLength = strlen($chunk);
+        $safeName = safe_filename($name);
+        if (!preg_match('/^[a-f0-9]{32}$/', $uploadId) || $safeName === ''
+            || !preg_match('/\.(mp4|mkv|mov)$/i', $safeName)
+            || $expectedLength <= 0 || $offset < 0 || $offset > $expectedLength
+            || $chunkLength <= 0 || $chunkLength > self::UPLOAD_CHUNK_BYTES
+            || $chunkLength > $expectedLength - $offset) {
+            return ['ok' => false, 'error' => 'Invalid upload chunk metadata.'];
+        }
+        if ($declaredLength >= 0 && $declaredLength !== $chunkLength) {
+            return ['ok' => false, 'error' => "Chunk incomplete: received $chunkLength of $declaredLength bytes."];
+        }
+        if (Services::get($serviceId) === null) {
+            return ['ok' => false, 'error' => 'Unknown service.'];
+        }
+
+        $dir = Files::dir();
+        $key = hash('sha256', $serviceId . "\0" . $safeName . "\0" . $uploadId);
+        $path = $dir . '/incoming-' . $key . '.part';
+        $lock = fopen($dir . '/.agent-upload.lock', 'c');
+        if ($lock === false || !flock($lock, LOCK_EX)) {
+            if (is_resource($lock)) {
+                fclose($lock);
+            }
+            return ['ok' => false, 'error' => 'Could not lock the upload staging area.'];
+        }
+
+        $file = null;
+        try {
+            $file = fopen($path, 'c+b');
+            if ($file === false) {
+                return ['ok' => false, 'error' => 'Could not open the upload staging file.'];
+            }
+            if ($offset === 0 && !ftruncate($file, 0)) {
+                return ['ok' => false, 'error' => 'Could not restart the upload staging file.'];
+            }
+            $stat = fstat($file);
+            $received = (int)($stat['size'] ?? 0);
+            if ($received > $expectedLength || $offset > $received) {
+                return ['ok' => false, 'conflict' => true, 'received' => $received,
+                    'error' => 'Upload offset does not match the server staging file.'];
+            }
+
+            $overlap = min($received - $offset, $chunkLength);
+            if ($overlap > 0) {
+                fseek($file, $offset);
+                $existing = '';
+                while (strlen($existing) < $overlap && !feof($file)) {
+                    $part = fread($file, $overlap - strlen($existing));
+                    if ($part === false) {
+                        break;
+                    }
+                    $existing .= $part;
+                }
+                if (!hash_equals(substr($chunk, 0, $overlap), $existing)) {
+                    return ['ok' => false, 'conflict' => true, 'restart' => true, 'received' => 0,
+                        'error' => 'Retried chunk differs from the staged bytes.'];
+                }
+            }
+            if ($overlap < $chunkLength) {
+                fseek($file, $received);
+                $written = fwrite($file, substr($chunk, $overlap));
+                if ($written !== $chunkLength - $overlap) {
+                    return ['ok' => false, 'error' => 'Could not write the upload chunk completely.'];
+                }
+                fflush($file);
+            }
+            $stat = fstat($file);
+            $received = (int)($stat['size'] ?? 0);
+            fclose($file);
+            $file = null;
+
+            if ($received === $expectedLength) {
+                $result = self::finishUpload($serviceId, $safeName, $path, -1, $expectedLength);
+                return !empty($result['ok']) ? $result + ['complete' => true, 'received' => $received] : $result;
+            }
+            return ['ok' => true, 'complete' => false, 'received' => $received];
+        } finally {
+            if (is_resource($file)) {
+                fclose($file);
+            }
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
     }
 }
