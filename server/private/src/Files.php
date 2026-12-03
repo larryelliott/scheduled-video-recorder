@@ -72,8 +72,13 @@ final class Files
         }
         $dest = self::dir() . '/' . $serviceId . '-' . $name;
         if (!rename($tmpPath, $dest)) {
+            $copyPath = $dest . '.incoming-' . bin2hex(random_bytes(6));
+            if (!copy($tmpPath, $copyPath) || (int)@filesize($copyPath) !== (int)@filesize($tmpPath)
+                || !rename($copyPath, $dest)) {
+                @unlink($copyPath);
+                return ['ok' => false, 'error' => 'Could not store the file'];
+            }
             @unlink($tmpPath);
-            return ['ok' => false, 'error' => 'Could not store the file'];
         }
         $old = Db::all('SELECT id, path FROM files WHERE service_id = ? AND name = ?', [$serviceId, $name]);
         foreach ($old as $o) {
@@ -142,6 +147,21 @@ final class Files
             $modified = @filemtime($partial);
             if ($modified !== false && $modified < $now - 7 * 86400) {
                 @unlink($partial);
+            }
+        }
+        foreach (glob(self::dir() . '/*.incoming-*') ?: [] as $partial) {
+            $modified = @filemtime($partial);
+            if ($modified !== false && $modified < $now - 7 * 86400) {
+                @unlink($partial);
+            }
+        }
+        $agentUploadDir = trim((string)Env::get('AGENT_UPLOAD_DIR', ''));
+        if ($agentUploadDir !== '' && is_dir($agentUploadDir)) {
+            foreach (glob(rtrim($agentUploadDir, '/\\') . '/incoming-*.part') ?: [] as $partial) {
+                $modified = @filemtime($partial);
+                if ($modified !== false && $modified < $now - 7 * 86400) {
+                    @unlink($partial);
+                }
             }
         }
         foreach (Db::all('SELECT * FROM files') as $f) {
