@@ -27,7 +27,14 @@ class JobError(RuntimeError):
 class Agent:
     def __init__(self, cfg, server: Optional[Server] = None, obs=None):
         self.cfg = cfg
-        self.server = server or Server(cfg.server_url, cfg.agent_token, cfg.verify_tls)
+        self.server = server or Server(
+            cfg.server_url, cfg.agent_token, cfg.verify_tls,
+            sftp_host=cfg.upload_sftp_host, sftp_port=cfg.upload_sftp_port,
+            sftp_username=cfg.upload_sftp_username, sftp_remote_dir=cfg.upload_sftp_remote_dir,
+            sftp_key_file=cfg.upload_sftp_key_file,
+            sftp_key_passphrase=cfg.upload_sftp_key_passphrase,
+            sftp_known_hosts=cfg.upload_sftp_known_hosts,
+        )
         self.obs = obs or make_obs(cfg)
         self.state = State(cfg.state_file)
         self.stop_event = threading.Event()

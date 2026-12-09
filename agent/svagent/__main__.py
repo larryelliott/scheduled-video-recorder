@@ -52,9 +52,28 @@ def check(cfg: Config) -> int:
         except (OSError, IndexError, subprocess.SubprocessError) as exc:
             results.append(ok(f"{tool} runs", False, f"{exc}. Install ffmpeg and add it to PATH, or set FFMPEG/FFPROBE in .env"))
     results.append(ok("server URL and token set", bool(cfg.server_url and cfg.agent_token), cfg.server_url))
-    server = Server(cfg.server_url, cfg.agent_token, cfg.verify_tls)
+    server = Server(
+        cfg.server_url, cfg.agent_token, cfg.verify_tls,
+        sftp_host=cfg.upload_sftp_host, sftp_port=cfg.upload_sftp_port,
+        sftp_username=cfg.upload_sftp_username, sftp_remote_dir=cfg.upload_sftp_remote_dir,
+        sftp_key_file=cfg.upload_sftp_key_file,
+        sftp_key_passphrase=cfg.upload_sftp_key_passphrase,
+        sftp_known_hosts=cfg.upload_sftp_known_hosts,
+    )
     hb = server.heartbeat({"version": __version__, "state": "check", "message": "check command"})
     results.append(ok("web server answers", hb is not None, server.last_error or f"clock offset {server.offset:+.2f}s"))
+    if cfg.upload_after_trim:
+        ssh = sftp = None
+        try:
+            ssh, sftp = server._connect_sftp()
+            results.append(ok("restricted SFTP connection", True, f"{cfg.upload_sftp_username}@{cfg.upload_sftp_host}"))
+        except Exception as exc:
+            results.append(ok("restricted SFTP connection", False, str(exc)))
+        finally:
+            if ssh is not None or sftp is not None:
+                server._close_sftp(ssh, sftp)
+    else:
+        results.append(ok("restricted SFTP connection", True, "uploads disabled"))
     if hb:
         nxt = hb.get("next_service")
         print("      next service:", f"{nxt['subtitle']!r} recording from {time.ctime(nxt['rec_start_utc'])}" if nxt else "none scheduled")

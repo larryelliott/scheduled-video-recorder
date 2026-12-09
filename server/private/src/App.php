@@ -54,6 +54,15 @@ final class App
             if ($path === '/api/agent/job' && $method === 'POST') {
                 json_out(Api::job(Http::json()));
             }
+            if ($path === '/api/agent/upload/prepare' && $method === 'POST') {
+                $r = Api::prepareSftpUpload(Http::json());
+                json_out($r, !empty($r['ok']) ? 200 : 400);
+            }
+            if ($path === '/api/agent/upload/complete' && $method === 'POST') {
+                @set_time_limit(0);
+                $r = Api::completeSftpUpload(Http::json());
+                json_out($r, !empty($r['ok']) ? 200 : 400);
+            }
             if ($path === '/api/agent/upload/chunk' && $method === 'POST') {
                 @set_time_limit(0);
                 $r = Api::uploadChunkJson(Http::json());

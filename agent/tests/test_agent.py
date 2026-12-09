@@ -11,6 +11,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -18,9 +19,10 @@ os.environ["NO_PROXY"] = "127.0.0.1,localhost"
 
 from fake_server import FakeServer  # noqa: E402
 from svagent import cleanup, media  # noqa: E402
-from svagent.api import UPLOAD_CHUNK_BYTES, Server  # noqa: E402
+from svagent.api import SFTP_CHUNK_BYTES, Server  # noqa: E402
 from svagent.config import Config  # noqa: E402
 from svagent.runner import Agent  # noqa: E402
+import paramiko  # noqa: E402
 
 FONT = "C:/Windows/Fonts/arial.ttf" if os.name == "nt" else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
@@ -49,7 +51,9 @@ class EndToEnd(unittest.TestCase):
                                fake_obs=True, record_dir=str(self.tmp / "rec"), output_dir=self.tmp / "out",
                                work_dir=self.tmp / "work", state_file=self.tmp / "state.json",
                                log_file=self.tmp / "agent.log", heartbeat_seconds=1.0, x264_preset="ultrafast")
-        self.agent = Agent(self.cfg)
+        server = Server(self.srv.url, self.srv.token, sftp_remote_dir="staging",
+                        sftp_client_factory=self.srv.sftp_client_factory)
+        self.agent = Agent(self.cfg, server=server)
         self.thread = threading.Thread(target=self.agent.run_forever, daemon=True)
 
     def tearDown(self):
@@ -92,7 +96,7 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(intro_image.startswith(b"\xff\xd8\xff"), "YouTube notification intro frame should be a JPEG")
         self.assertEqual(len(self.srv.uploads), 1)
         self.assertEqual(self.srv.uploads[0].stat().st_size, self.srv.upload_expected_bytes[0])
-        self.assertLessEqual(max(self.srv.upload_chunk_sizes), UPLOAD_CHUNK_BYTES)
+        self.assertLessEqual(max(self.srv.upload_write_sizes), SFTP_CHUNK_BYTES)
         trim_events = [e for e in self.srv.job_events if e.get("phase") == "trim"]
         upload_events = [e for e in self.srv.job_events if e.get("phase") == "upload"]
         self.assertTrue(trim_events, "agent should report trimming progress")
@@ -116,7 +120,8 @@ class EndToEnd(unittest.TestCase):
         source = self.tmp / "video.mp4"
         source.write_bytes(b"complete video")
         self.srv.upload_size_override = 3
-        server = Server(self.srv.url, self.srv.token)
+        server = Server(self.srv.url, self.srv.token, sftp_remote_dir="staging",
+                        sftp_client_factory=self.srv.sftp_client_factory)
         with self.assertRaisesRegex(RuntimeError, "Server assembled 3 bytes"):
             server.upload(1, source.name, str(source), attempts=1)
         self.assertEqual(self.srv.upload_expected_bytes, [source.stat().st_size])
@@ -125,19 +130,21 @@ class EndToEnd(unittest.TestCase):
         source = self.tmp / "video.mp4"
         source.write_bytes(b"video bytes")
         self.srv.upload_response_override = (502, "text/html", "<html>upstream unavailable</html>")
-        server = Server(self.srv.url, self.srv.token)
+        server = Server(self.srv.url, self.srv.token, sftp_remote_dir="staging",
+                        sftp_client_factory=self.srv.sftp_client_factory)
 
         with self.assertRaisesRegex(
                 RuntimeError,
-                r"HTTP 502 returned a non-JSON upload response \(Content-Type: text/html\); response details are in the agent log"):
+                r"HTTP 502 returned a non-JSON response \(Content-Type: text/html\); response details are in the agent log"):
             server.upload(1, source.name, str(source), attempts=1)
 
-    def test_large_upload_uses_bounded_chunks_and_retries_lost_chunk_ack(self):
+    def test_large_upload_uses_sftp_and_resumes_after_a_lost_connection(self):
         source = self.tmp / "large.mp4"
-        data = bytes(range(256)) * (UPLOAD_CHUNK_BYTES * 3 // 256 + 1)
+        data = bytes(range(256)) * (SFTP_CHUNK_BYTES * 3 // 256 + 1)
         source.write_bytes(data)
-        self.srv.drop_chunk_response_offset = UPLOAD_CHUNK_BYTES
-        server = Server(self.srv.url, self.srv.token)
+        self.srv.drop_sftp_write_offset = SFTP_CHUNK_BYTES
+        server = Server(self.srv.url, self.srv.token, sftp_remote_dir="staging",
+                        sftp_client_factory=self.srv.sftp_client_factory)
 
         result = server.upload(1, source.name, str(source), attempts=3)
 
@@ -145,10 +152,13 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(result["size"], len(data))
         self.assertEqual(len(self.srv.uploads), 1)
         self.assertEqual(self.srv.uploads[0].read_bytes(), data)
-        self.assertGreater(len(self.srv.upload_chunk_sizes), 3)
-        self.assertLessEqual(max(self.srv.upload_chunk_sizes), UPLOAD_CHUNK_BYTES)
+        self.assertGreater(len(self.srv.upload_write_sizes), 3)
+        self.assertLessEqual(max(self.srv.upload_write_sizes), SFTP_CHUNK_BYTES)
         self.assertTrue(self.srv.upload_request_content_types)
         self.assertTrue(all(value.startswith("application/json") for value in self.srv.upload_request_content_types))
+        self.assertTrue(all("chunk" not in body for body in self.srv.upload_request_bodies))
+        self.assertTrue(self.srv.sftp_directory_changes)
+        self.assertTrue(all(path == "staging" for path in self.srv.sftp_directory_changes))
 
     def test_keeps_schedule_when_server_is_down(self):
         now = time.time()
@@ -173,7 +183,8 @@ class RecordingPathAndClipping(unittest.TestCase):
                                fake_obs=True, record_dir=str(self.tmp / "rec"), output_dir=self.tmp / "out",
                                work_dir=self.tmp / "work", state_file=self.tmp / "state.json",
                                log_file=self.tmp / "agent.log", heartbeat_seconds=1.0, x264_preset="ultrafast")
-        self.agent = Agent(self.cfg)
+        server = Server(self.srv.url, self.srv.token, sftp_client_factory=self.srv.sftp_client_factory)
+        self.agent = Agent(self.cfg, server=server)
         # a 45 second raw recording whose name says when it began (like OBS), started 50 s ago
         self.started = int(time.time()) - 50
         name = time.strftime("%Y-%m-%d %H-%M-%S.mp4", time.localtime(self.started))
@@ -232,6 +243,33 @@ class RecordingPathAndClipping(unittest.TestCase):
 
 
 class Units(unittest.TestCase):
+    def test_sftp_remote_directory_loads_from_agent_env(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            env = tmp / ".env"
+            env.write_text("UPLOAD_SFTP_REMOTE_DIR=/home/restricted/staging\n", encoding="utf-8")
+            cfg = Config.load(str(env))
+            self.assertEqual(cfg.upload_sftp_remote_dir, "/home/restricted/staging")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_sftp_connection_rejects_unknown_host_keys(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            key = tmp / "agent-key"
+            key.write_text("test key")
+            server = Server("https://example.test", "token", sftp_host="ssh.example.test",
+                            sftp_username="restricted", sftp_key_file=str(key))
+            with patch("paramiko.SSHClient") as ssh_factory:
+                ssh = ssh_factory.return_value
+                ssh.open_sftp.return_value = object()
+                server._connect_sftp()
+                policy = ssh.set_missing_host_key_policy.call_args.args[0]
+                self.assertIsInstance(policy, paramiko.RejectPolicy)
+                ssh.connect.assert_called_once()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_cleanup_keeps_new_pinned_and_protected(self):
         tmp = Path(tempfile.mkdtemp())
         try:

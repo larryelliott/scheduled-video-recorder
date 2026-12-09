@@ -5,6 +5,77 @@ final class Api
     public const UPLOAD_CHUNK_BYTES = 1024 * 1024;
     public const JSON_UPLOAD_CHUNK_BYTES = 256 * 1024;
 
+    private static function sftpUploadMetadata(array $b): ?array
+    {
+        $serviceId = $b['service_id'] ?? null;
+        $name = $b['name'] ?? null;
+        $expectedLength = $b['expected_bytes'] ?? null;
+        $uploadId = $b['upload_id'] ?? null;
+        if (!is_int($serviceId) || $serviceId <= 0 || !is_string($name)
+            || !is_int($expectedLength) || $expectedLength <= 0 || !is_string($uploadId)
+            || !preg_match('/^[a-f0-9]{32}$/', $uploadId)) {
+            return null;
+        }
+        $safeName = safe_filename($name);
+        if ($safeName === '' || !preg_match('/\.(mp4|mkv|mov)$/i', $safeName)
+            || Services::get($serviceId) === null) {
+            return null;
+        }
+        $directory = trim((string)Env::get('AGENT_UPLOAD_DIR', ''));
+        $realDirectory = $directory !== '' ? realpath($directory) : false;
+        if ($realDirectory === false || !is_dir($realDirectory)
+            || !is_readable($realDirectory) || !is_writable($realDirectory)) {
+            return null;
+        }
+        $publicDirectory = realpath(dirname(APP_DIR) . '/public');
+        if ($publicDirectory !== false) {
+            $publicPrefix = rtrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $publicDirectory), DIRECTORY_SEPARATOR)
+                . DIRECTORY_SEPARATOR;
+            $uploadPrefix = rtrim(str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $realDirectory), DIRECTORY_SEPARATOR)
+                . DIRECTORY_SEPARATOR;
+            if (str_starts_with(strtolower($uploadPrefix), strtolower($publicPrefix))) {
+                return null;
+            }
+        }
+        $remoteName = 'incoming-' . hash('sha256', $serviceId . "\0" . $safeName . "\0" . $uploadId) . '.part';
+        return [
+            'service_id' => $serviceId,
+            'name' => $safeName,
+            'expected_bytes' => $expectedLength,
+            'path' => $realDirectory . DIRECTORY_SEPARATOR . $remoteName,
+            'remote_name' => $remoteName,
+        ];
+    }
+
+    /** Prepares metadata only; video bytes arrive through the restricted SFTP account. */
+    public static function prepareSftpUpload(array $b): array
+    {
+        $upload = self::sftpUploadMetadata($b);
+        if ($upload === null) {
+            return ['ok' => false, 'error' => 'Invalid upload metadata or AGENT_UPLOAD_DIR is not accessible.'];
+        }
+        return ['ok' => true, 'remote_name' => $upload['remote_name']];
+    }
+
+    /** Verifies and registers a completed SFTP upload without accepting a client-supplied path. */
+    public static function completeSftpUpload(array $b): array
+    {
+        $upload = self::sftpUploadMetadata($b);
+        if ($upload === null) {
+            return ['ok' => false, 'error' => 'Invalid upload metadata or AGENT_UPLOAD_DIR is not accessible.'];
+        }
+        $path = $upload['path'];
+        if (is_link($path) || !is_file($path) || !is_readable($path)) {
+            return ['ok' => false, 'error' => 'The SFTP staging file is missing, unreadable, or not a regular file.'];
+        }
+        $received = (int)filesize($path);
+        if ($received !== $upload['expected_bytes']) {
+            return ['ok' => false, 'error' => "Upload incomplete: got $received of {$upload['expected_bytes']} bytes."];
+        }
+        $result = self::finishUpload($upload['service_id'], $upload['name'], $path, -1, $upload['expected_bytes']);
+        return !empty($result['ok']) ? $result + ['complete' => true, 'received' => $received] : $result;
+    }
+
     /** Token comes in the X-Api-Token header (Authorization: Bearer also accepted). */
     public static function tokenOk(string $envKey): bool
     {
