@@ -63,7 +63,7 @@ The response contains a server-generated `remote_name`. The agent transfers the 
 ### `POST /api/agent/upload/complete`
 After SFTP finishes, the agent sends the same metadata to this endpoint. The server derives the staging path itself, rejects symlinks or incomplete files, checks the exact expected byte count, then registers the video. The agent verifies the returned size before reporting the job complete.
 
-Set `AGENT_UPLOAD_DIR` in the server `.env` to an existing directory outside the web root, writable by both PHP and the restricted SFTP account. The SFTP account must be limited to this directory. The old chunked/raw HTTP routes remain for older agents, but new agents use only SFTP for video bytes.
+Set `AGENT_UPLOAD_DIR` in the server `.env` to the absolute path of an existing directory outside the web root, writable by both PHP and the restricted SFTP account. Set `UPLOAD_SFTP_REMOTE_DIR` in the agent `.env` to that same directory as the SFTP account sees it (blank means the account's home directory). These paths may differ when the SFTP account is jailed. The old chunked/raw HTTP routes remain for agents that have not yet upgraded, but new agents use only SFTP for video bytes.
 
 ## Notification images
 

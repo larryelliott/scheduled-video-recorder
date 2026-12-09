@@ -55,7 +55,8 @@ def check(cfg: Config) -> int:
     server = Server(
         cfg.server_url, cfg.agent_token, cfg.verify_tls,
         sftp_host=cfg.upload_sftp_host, sftp_port=cfg.upload_sftp_port,
-        sftp_username=cfg.upload_sftp_username, sftp_key_file=cfg.upload_sftp_key_file,
+        sftp_username=cfg.upload_sftp_username, sftp_remote_dir=cfg.upload_sftp_remote_dir,
+        sftp_key_file=cfg.upload_sftp_key_file,
         sftp_key_passphrase=cfg.upload_sftp_key_passphrase,
         sftp_known_hosts=cfg.upload_sftp_known_hosts,
     )

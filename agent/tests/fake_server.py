@@ -40,6 +40,11 @@ class FakeSFTPClient:
     def __init__(self, server: "FakeServer"):
         self.server = server
 
+    def chdir(self, directory: str):
+        if directory != self.server.sftp_remote_dir:
+            raise OSError("remote staging directory does not exist")
+        self.server.sftp_directory_changes.append(directory)
+
     def _path(self, remote_name: str) -> Path:
         if Path(remote_name).name != remote_name or "/" in remote_name or "\\" in remote_name:
             raise OSError("invalid remote filename")
@@ -71,6 +76,8 @@ class FakeServer:
         self.upload_response_override: tuple[int, str, str] | None = None
         self.upload_request_content_types: list[str] = []
         self.upload_request_bodies: list[dict] = []
+        self.sftp_remote_dir = "staging"
+        self.sftp_directory_changes: list[str] = []
         self.heartbeats = 0
         self.last_files: list = []
         fs = self

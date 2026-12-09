@@ -51,7 +51,8 @@ class EndToEnd(unittest.TestCase):
                                fake_obs=True, record_dir=str(self.tmp / "rec"), output_dir=self.tmp / "out",
                                work_dir=self.tmp / "work", state_file=self.tmp / "state.json",
                                log_file=self.tmp / "agent.log", heartbeat_seconds=1.0, x264_preset="ultrafast")
-        server = Server(self.srv.url, self.srv.token, sftp_client_factory=self.srv.sftp_client_factory)
+        server = Server(self.srv.url, self.srv.token, sftp_remote_dir="staging",
+                        sftp_client_factory=self.srv.sftp_client_factory)
         self.agent = Agent(self.cfg, server=server)
         self.thread = threading.Thread(target=self.agent.run_forever, daemon=True)
 
@@ -119,7 +120,8 @@ class EndToEnd(unittest.TestCase):
         source = self.tmp / "video.mp4"
         source.write_bytes(b"complete video")
         self.srv.upload_size_override = 3
-        server = Server(self.srv.url, self.srv.token, sftp_client_factory=self.srv.sftp_client_factory)
+        server = Server(self.srv.url, self.srv.token, sftp_remote_dir="staging",
+                        sftp_client_factory=self.srv.sftp_client_factory)
         with self.assertRaisesRegex(RuntimeError, "Server assembled 3 bytes"):
             server.upload(1, source.name, str(source), attempts=1)
         self.assertEqual(self.srv.upload_expected_bytes, [source.stat().st_size])
@@ -128,7 +130,8 @@ class EndToEnd(unittest.TestCase):
         source = self.tmp / "video.mp4"
         source.write_bytes(b"video bytes")
         self.srv.upload_response_override = (502, "text/html", "<html>upstream unavailable</html>")
-        server = Server(self.srv.url, self.srv.token, sftp_client_factory=self.srv.sftp_client_factory)
+        server = Server(self.srv.url, self.srv.token, sftp_remote_dir="staging",
+                        sftp_client_factory=self.srv.sftp_client_factory)
 
         with self.assertRaisesRegex(
                 RuntimeError,
@@ -140,7 +143,8 @@ class EndToEnd(unittest.TestCase):
         data = bytes(range(256)) * (SFTP_CHUNK_BYTES * 3 // 256 + 1)
         source.write_bytes(data)
         self.srv.drop_sftp_write_offset = SFTP_CHUNK_BYTES
-        server = Server(self.srv.url, self.srv.token, sftp_client_factory=self.srv.sftp_client_factory)
+        server = Server(self.srv.url, self.srv.token, sftp_remote_dir="staging",
+                        sftp_client_factory=self.srv.sftp_client_factory)
 
         result = server.upload(1, source.name, str(source), attempts=3)
 
@@ -153,6 +157,8 @@ class EndToEnd(unittest.TestCase):
         self.assertTrue(self.srv.upload_request_content_types)
         self.assertTrue(all(value.startswith("application/json") for value in self.srv.upload_request_content_types))
         self.assertTrue(all("chunk" not in body for body in self.srv.upload_request_bodies))
+        self.assertTrue(self.srv.sftp_directory_changes)
+        self.assertTrue(all(path == "staging" for path in self.srv.sftp_directory_changes))
 
     def test_keeps_schedule_when_server_is_down(self):
         now = time.time()
@@ -237,6 +243,16 @@ class RecordingPathAndClipping(unittest.TestCase):
 
 
 class Units(unittest.TestCase):
+    def test_sftp_remote_directory_loads_from_agent_env(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            env = tmp / ".env"
+            env.write_text("UPLOAD_SFTP_REMOTE_DIR=/home/restricted/staging\n", encoding="utf-8")
+            cfg = Config.load(str(env))
+            self.assertEqual(cfg.upload_sftp_remote_dir, "/home/restricted/staging")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
     def test_sftp_connection_rejects_unknown_host_keys(self):
         tmp = Path(tempfile.mkdtemp())
         try:

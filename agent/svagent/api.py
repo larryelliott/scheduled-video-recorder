@@ -20,6 +20,7 @@ SFTP_CHUNK_BYTES = 1024 * 1024
 class Server:
     def __init__(self, base_url: str, token: str, verify_tls: bool = True, *,
                  sftp_host: str = "", sftp_port: int = 22, sftp_username: str = "",
+                 sftp_remote_dir: str = "",
                  sftp_key_file: str = "", sftp_key_passphrase: str = "",
                  sftp_known_hosts: str = "",
                  sftp_client_factory: Optional[Callable[[], tuple[object, object]]] = None):
@@ -30,6 +31,7 @@ class Server:
         self.sftp_host = sftp_host
         self.sftp_port = sftp_port
         self.sftp_username = sftp_username
+        self.sftp_remote_dir = sftp_remote_dir.strip()
         self.sftp_key_file = sftp_key_file
         self.sftp_key_passphrase = sftp_key_passphrase
         self.sftp_known_hosts = sftp_known_hosts
@@ -90,7 +92,14 @@ class Server:
 
     def _connect_sftp(self) -> tuple[object, object]:
         if self.sftp_client_factory is not None:
-            return self.sftp_client_factory()
+            ssh, sftp = self.sftp_client_factory()
+            try:
+                if self.sftp_remote_dir:
+                    sftp.chdir(self.sftp_remote_dir)
+                return ssh, sftp
+            except Exception:
+                self._close_sftp(ssh, sftp)
+                raise
         if not (self.sftp_host and self.sftp_username and self.sftp_key_file):
             raise RuntimeError(
                 "SFTP upload is not configured; set UPLOAD_SFTP_HOST, "
@@ -126,6 +135,8 @@ class Server:
                 look_for_keys=False,
             )
             sftp = ssh.open_sftp()
+            if self.sftp_remote_dir:
+                sftp.chdir(self.sftp_remote_dir)
             connected = True
             return ssh, sftp
         finally:

@@ -45,6 +45,7 @@ class Config:
     upload_sftp_host: str
     upload_sftp_port: int
     upload_sftp_username: str
+    upload_sftp_remote_dir: str
     upload_sftp_key_file: str
     upload_sftp_key_passphrase: str
     upload_sftp_known_hosts: str
@@ -84,6 +85,7 @@ class Config:
             upload_sftp_host=get("UPLOAD_SFTP_HOST"),
             upload_sftp_port=int(get("UPLOAD_SFTP_PORT", "22")),
             upload_sftp_username=get("UPLOAD_SFTP_USERNAME"),
+            upload_sftp_remote_dir=get("UPLOAD_SFTP_REMOTE_DIR"),
             upload_sftp_key_file=get("UPLOAD_SFTP_KEY_FILE"),
             upload_sftp_key_passphrase=get("UPLOAD_SFTP_KEY_PASSPHRASE"),
             upload_sftp_known_hosts=get("UPLOAD_SFTP_KNOWN_HOSTS"),
